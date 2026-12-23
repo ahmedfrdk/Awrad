@@ -1,0 +1,16 @@
+If you are reading this, the 'notify_user' tool was unavailable.
+
+I have implemented the **Force Native Alarm Sound** logic to address the Realme background execution issues.
+
+**What Changed:**
+1.  **Forced Native Channel:** `NotificationService` now creates a high-priority, insistent notification channel (`alarm_channel_native_$soundName`) for *every* alarm.
+2.  **Sound Handling:**
+    *   It attempts to use the sound file name from your selection as a native resource (`res/raw/filename`).
+    *   If it's a custom file path (which can't be played natively from `res/raw`), it falls back to `alert_default` to ensure *some* sound plays reliably.
+3.  **Insistent Mode:** Added the `Flag Insistent` (value 4) to ensure the sound loops until you interact with it.
+
+**Action:**
+Please **Stop and Re-Run** the application.
+1.  Test an alarm (using the "Test Alarm" button or setting a real one).
+2.  Lock the screen.
+3.  The alarm should now ring using the system's native notification engine, which is much Harder for the OS to kill.
