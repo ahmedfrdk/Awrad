@@ -84,6 +84,7 @@ private const val LOCAL_ORIGIN = "https://$LOCAL_HOST"
 private const val LIGHT_BG = "#F8F7F3"
 private const val DARK_BG = "#0D1311"
 private const val TAG = "MainActivity"
+private const val KEY_NOTIF_PERM_REQUESTED = "notif_perm_requested"
 
 /**
  * Hosts the bundled offline Awrad production web application directly from local APK assets
@@ -953,6 +954,7 @@ class MainActivity : ComponentActivity() {
             val madhab = mapWebMadhab(obj.optCleanString("madhab", "auto"))
             val hijriOffsetDays = obj.optInt("hijriOffsetDays", 0).coerceIn(-3, 3)
             val adhanKey = obj.optCleanString("selectedAdhanSound", "adhan_1").ifBlank { "adhan_1" }
+            val wirdCompletedDateIso = obj.optCleanString("wirdCompletedDateIso").ifBlank { null }
 
             val locObj = obj.optJSONObject("location")
             val lat = locObj?.optFiniteDouble("lat")
@@ -1010,8 +1012,8 @@ class MainActivity : ComponentActivity() {
                         val offsetMin = item.optInt("offsetMinutes", 0).coerceIn(0, 60)
                         val mode = when {
                             !isActive -> PrayerAlertMode.OFF
-                            type == PrayerType.SUNRISE -> PrayerAlertMode.SILENT_NOTIFICATION
-                            offsetMin > 0 -> PrayerAlertMode.SILENT_NOTIFICATION
+                            type == PrayerType.SUNRISE -> PrayerAlertMode.FULL_ADHAN // Planner emits audible PRAYER_REMINDER for Sunrise
+                            offsetMin > 0 -> PrayerAlertMode.FULL_ADHAN // Planner emits both pre-Adhan reminder and actual Full Adhan
                             item.optBoolean("isAlarm", true) -> PrayerAlertMode.FULL_ADHAN
                             else -> PrayerAlertMode.SILENT_NOTIFICATION
                         }
@@ -1058,7 +1060,8 @@ class MainActivity : ComponentActivity() {
                 hijriOffsetDays = hijriOffsetDays,
                 prayerOffsetsBefore = preOffsets,
                 prayerDays = prayerDaysMap,
-                reminders = reminders
+                reminders = reminders,
+                wirdCompletedDateIso = wirdCompletedDateIso
             ) { result ->
                 val detail = JSONObject().apply {
                     put("ok", result.ok)
@@ -1131,7 +1134,18 @@ class MainActivity : ComponentActivity() {
                             notifyPermissionsChanged()
                         }
                     } else {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        val permsPrefs = getSharedPreferences("awrad_perms", Context.MODE_PRIVATE)
+                        val alreadyRequested = permsPrefs.getBoolean(KEY_NOTIF_PERM_REQUESTED, false)
+                        val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                        if (alreadyRequested && !canShowRationale) {
+                            openAppNotificationSettingsInternal()
+                        } else {
+                            permsPrefs.edit().putBoolean(KEY_NOTIF_PERM_REQUESTED, true).apply()
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
                     }
                 } else {
                     openAppNotificationSettingsInternal()

@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -71,6 +73,7 @@ class AdhanAlarmScheduler @Inject constructor(
         prayerOffsetsBefore: Map<io.github.ahmedfrdk.awrad.domain.prayer.PrayerType, Int>,
         prayerDays: Map<io.github.ahmedfrdk.awrad.domain.prayer.PrayerType, Set<Int>>,
         reminders: List<CustomReminder>,
+        wirdCompletedDateIso: String? = null,
         onComplete: ((SyncResult) -> Unit)? = null
     ) {
         syncScope.launch {
@@ -112,6 +115,7 @@ class AdhanAlarmScheduler @Inject constructor(
                         prayerDays = prayerDays
                     )
                     directBootStore.saveWebReminders(reminders)
+                    directBootStore.saveWirdCompletedDateIso(wirdCompletedDateIso)
 
                     val directSnapshot = AlarmSettingsSnapshot(
                         notificationsEnabled = notificationsEnabled,
@@ -158,7 +162,7 @@ class AdhanAlarmScheduler @Inject constructor(
     }
 
     /**
-     * Rebuilds and commits the 14-day rolling alarm window.
+     * Rebuilds and commits the 5-day rolling alarm window.
      * Serialized via Mutex so concurrent triggers (boot, app launch, alarm receiver, web sync)
      * never cancel each other's alarms. Decoupled from Room/WorkManager so secondary storage
      * errors can never stop AlarmManager scheduling.
@@ -339,6 +343,7 @@ class AdhanAlarmScheduler @Inject constructor(
             nextTitle = nextItem?.let {
                 when (it.kind) {
                     AlarmKind.PRAYER_FULL_ADHAN -> "أذان ${it.title}"
+                    AlarmKind.PRAYER_REMINDER -> it.title
                     AlarmKind.PRAYER_SILENT -> it.title
                     else -> it.title
                 }
@@ -387,7 +392,7 @@ class AdhanAlarmScheduler @Inject constructor(
         now: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Int {
-        val acquired = scheduleMutex.tryLock()
+        if (!scheduleMutex.tryLock()) return 0
         return try {
             val snapshot = directBootStore.loadSnapshot() ?: return 0
             val plan = runCatching { planBuilder.buildPlan(snapshot, now, zoneId) }.getOrElse { e ->
@@ -426,7 +431,7 @@ class AdhanAlarmScheduler @Inject constructor(
             Log.d(TAG, "DirectBoot scheduled ${activeCodes.size} prayer alarms (exact=$canExact)")
             activeCodes.size
         } finally {
-            if (acquired) scheduleMutex.unlock()
+            scheduleMutex.unlock()
         }
     }
 
@@ -462,7 +467,8 @@ class AdhanAlarmScheduler @Inject constructor(
             prayerType = null,
             reminderId = 9999,
             payload = "أذكار الصباح",
-            silent = false
+            silent = false,
+            repeatDaily = false
         )
         scheduleItem(item, canScheduleExact())
     }
@@ -488,12 +494,13 @@ class AdhanAlarmScheduler @Inject constructor(
             prayerType = null,
             reminderId = reminderId,
             payload = payload,
-            silent = silent
+            silent = silent,
+            repeatDaily = false
         )
         scheduleItem(item, canScheduleExact())
     }
 
-    /** Registers the 12-hour WorkManager safety-net job that keeps the 14-day queue full. */
+    /** Registers the 12-hour WorkManager safety-net job that keeps the 5-day queue full. */
     fun ensurePeriodicRefreshWork() {
         runCatching {
             val workRequest = PeriodicWorkRequestBuilder<RescheduleAlarmsWorker>(
@@ -508,6 +515,20 @@ class AdhanAlarmScheduler @Inject constructor(
             )
         }.onFailure { e ->
             Log.w(TAG, "Failed to enqueue periodic alarm refresh work", e)
+        }
+    }
+
+    /** Enqueues a deferred one-time WorkManager refresh after an alarm fires (keeps Receiver fast). */
+    fun enqueueOneTimeRefresh() {
+        runCatching {
+            val request = OneTimeWorkRequestBuilder<RescheduleAlarmsWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_ONE_TIME_REFRESH_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }.onFailure { e ->
+            Log.w(TAG, "Failed to enqueue one-time alarm refresh work", e)
         }
     }
 
@@ -528,6 +549,7 @@ class AdhanAlarmScheduler @Inject constructor(
             putExtra(EXTRA_REMINDER_ID, item.reminderId ?: -1)
             putExtra(EXTRA_PAYLOAD, item.payload)
             putExtra(EXTRA_SILENT, item.silent)
+            putExtra(EXTRA_REPEAT_DAILY, item.repeatDaily)
         }
 
         var activePendingIntent = PendingIntent.getBroadcast(
@@ -613,6 +635,7 @@ class AdhanAlarmScheduler @Inject constructor(
     companion object {
         private const val TAG = "AdhanAlarmScheduler"
         const val UNIQUE_WORK_NAME = "awrad_rolling_alarm_refresh"
+        const val UNIQUE_ONE_TIME_REFRESH_NAME = "awrad_alarm_refresh_after_fire"
         const val EXTRA_REQUEST_CODE = "extra_request_code"
         const val EXTRA_KIND = "extra_kind"
         const val EXTRA_TITLE = "extra_title"
@@ -620,6 +643,7 @@ class AdhanAlarmScheduler @Inject constructor(
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_PAYLOAD = "extra_payload"
         const val EXTRA_SILENT = "extra_silent"
+        const val EXTRA_REPEAT_DAILY = "extra_repeat_daily"
         const val TEST_REMINDER_REQUEST_CODE = 999_002
         const val SNOOZE_REQUEST_CODE_BASE = 950_000
     }

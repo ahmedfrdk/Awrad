@@ -156,6 +156,7 @@ class PrayerScheduleCalculator {
             PrayerCalculationMethod.DUBAI -> CalculationMethod.DUBAI.parameters
             PrayerCalculationMethod.SINGAPORE -> CalculationMethod.SINGAPORE.parameters
             PrayerCalculationMethod.MOONSIGHTING_COMMITTEE -> CalculationMethod.MOON_SIGHTING_COMMITTEE.parameters
+            // Aligned with official adhan CalculationMethod.Turkey() angles and methodAdjustments
             PrayerCalculationMethod.TURKEY -> CalculationMethod.OTHER.parameters.apply {
                 fajrAngle = 18.0
                 ishaAngle = 17.0

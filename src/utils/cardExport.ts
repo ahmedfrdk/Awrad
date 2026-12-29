@@ -97,31 +97,28 @@ export async function shareCardImage(
 ): Promise<void> {
   const safeName = sanitizeCardFileName(fileName);
 
-  // Android APK: native ACTION_SEND chooser with FileProvider content URI.
+  // Android APK: native ACTION_SEND chooser with FileProvider content URI (image only, no text attached).
   if (hasAndroidNativeImageShare()) {
     const dataUrl = getCanvasPngDataUrl(canvas);
     if (!dataUrl) {
       showToast('تعذر إنشاء الصورة حالياً', true);
       return;
     }
-    const ok = shareAndroidImage(safeName, stripDataUrlPrefix(dataUrl), title, plainText);
+    const ok = shareAndroidImage(safeName, stripDataUrlPrefix(dataUrl), title, '');
     if (!ok) {
       showToast('تعذر فتح قائمة المشاركة', true);
     }
     return;
   }
 
-  // Web Share API with PNG file when supported.
+  // Web Share API with PNG file only when supported.
   const blob = await getCanvasPngBlob(canvas);
   if (blob && typeof File !== 'undefined' && typeof navigator !== 'undefined' && navigator.share) {
     const file = new File([blob], safeName, { type: 'image/png' });
     const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
     if (nav.canShare?.({ files: [file] })) {
       try {
-        await navigator.share({
-          files: [file],
-          text: plainText,
-        });
+        await navigator.share({ files: [file] });
         return;
       } catch {
         return;

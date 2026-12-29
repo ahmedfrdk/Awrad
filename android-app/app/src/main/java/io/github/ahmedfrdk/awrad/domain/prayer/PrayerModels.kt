@@ -202,6 +202,7 @@ data class AlarmSettingsSnapshot(
 
 enum class AlarmKind {
     PRAYER_FULL_ADHAN,
+    PRAYER_REMINDER,
     PRAYER_SILENT,
     CUSTOM_REMINDER,
     TEST_ADHAN
@@ -216,5 +217,6 @@ data class AlarmPlanItem(
     val prayerType: PrayerType?,
     val reminderId: Int?,
     val payload: String,
-    val silent: Boolean = false
+    val silent: Boolean = false,
+    val repeatDaily: Boolean = true
 )

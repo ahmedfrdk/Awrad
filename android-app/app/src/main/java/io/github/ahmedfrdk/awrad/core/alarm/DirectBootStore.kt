@@ -96,6 +96,38 @@ class DirectBootStore @Inject constructor(
 
     fun isWebManaged(): Boolean = prefs.getBoolean("web_managed", false)
 
+    fun disableWebReminder(reminderId: Int) {
+        val current = loadWebReminders()
+        if (current.isEmpty()) return
+        var changed = false
+        val updated = current.map { r ->
+            if (r.id == reminderId && r.isEnabled) {
+                changed = true
+                r.copy(isEnabled = false)
+            } else {
+                r
+            }
+        }
+        if (changed) {
+            saveWebReminders(updated)
+        }
+    }
+
+    fun saveWirdCompletedDateIso(dateIso: String?) {
+        val clean = dateIso?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        prefs.edit().apply {
+            if (clean != null) {
+                putString("wird_completed_date_iso", clean)
+            } else {
+                remove("wird_completed_date_iso")
+            }
+            commit()
+        }
+    }
+
+    fun getWirdCompletedDateIso(): String =
+        prefs.getString("wird_completed_date_iso", "").orEmpty()
+
     fun loadWebReminders(): List<CustomReminder> {
         val raw = prefs.getString("web_reminders_json", null) ?: return emptyList()
         return runCatching {

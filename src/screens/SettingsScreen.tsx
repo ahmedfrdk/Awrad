@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  Compass,
   Copy,
   Download,
   HandHeart,
@@ -721,6 +722,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, onNaviga
               title="تواصل معنا"
               subtitle="للاقتراحات والملاحظات"
               onClick={() => setShowContact(true)}
+            />
+            <SettingsRow
+              icon={<Compass className="w-4 h-4" />}
+              title="إعادة الجولة التعريفية"
+              subtitle="عرض مزايا التطبيق وإعادة ضبط الموقع"
+              onClick={() => window.dispatchEvent(new CustomEvent('awrad:start-onboarding'))}
             />
             <SettingsRow
               icon={<Info className="w-4 h-4" />}

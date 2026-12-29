@@ -188,12 +188,13 @@ export const prayerService = {
       params.madhab = Madhab.Shafi;
     }
 
-    params.adjustments.fajr = clampMinuteOffset(settings.offsets.Fajr);
-    params.adjustments.sunrise = clampMinuteOffset(settings.offsets.Sunrise);
-    params.adjustments.dhuhr = clampMinuteOffset(settings.offsets.Dhuhr);
-    params.adjustments.asr = clampMinuteOffset(settings.offsets.Asr);
-    params.adjustments.maghrib = clampMinuteOffset(settings.offsets.Maghrib);
-    params.adjustments.isha = clampMinuteOffset(settings.offsets.Isha);
+    // Use += so built-in methodAdjustments (e.g. Turkey/Diyanet) match Kotlin PrayerScheduleCalculator.kt
+    params.adjustments.fajr += clampMinuteOffset(settings.offsets.Fajr);
+    params.adjustments.sunrise += clampMinuteOffset(settings.offsets.Sunrise);
+    params.adjustments.dhuhr += clampMinuteOffset(settings.offsets.Dhuhr);
+    params.adjustments.asr += clampMinuteOffset(settings.offsets.Asr);
+    params.adjustments.maghrib += clampMinuteOffset(settings.offsets.Maghrib);
+    params.adjustments.isha += clampMinuteOffset(settings.offsets.Isha);
 
     return new PrayerTimes(coordinates, date, params);
   },

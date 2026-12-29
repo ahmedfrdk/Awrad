@@ -551,6 +551,15 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({ onBack
         setShowAlarmHealthDialog(true);
         return false;
       }
+      if (
+        health &&
+        (!health.exactAlarmsGranted ||
+          !health.fullScreenIntentGranted ||
+          !health.batteryOptimizationIgnored)
+      ) {
+        showToast('لضمان عمل الأذان في وقته بدقة، يرجى إكمال أذونات التنبيهات.', true);
+        setShowAlarmHealthDialog(true);
+      }
       return true;
     }
     const status = await requestBrowserNotificationPermission();

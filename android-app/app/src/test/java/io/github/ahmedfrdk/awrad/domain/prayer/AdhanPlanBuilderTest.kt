@@ -49,12 +49,14 @@ class AdhanPlanBuilderTest {
     }
 
     @Test
-    fun `14 day rolling plan stays sorted, future-only, unique, and under alarm ceiling`() {
+    fun `5 day default rolling plan stays sorted, future-only, unique, and under alarm ceiling`() {
         val now = LocalDate.of(2026, 5, 1).atStartOfDay(zone).toInstant()
-        val plan = builder.buildPlan(baseSettings(), now, zone, horizonDays = 14)
+        val plan = builder.buildPlan(baseSettings(), now, zone)
 
-        // 14 days * 5 active prayers (Sunrise OFF) = 70 alarms
-        assertEquals(70, plan.size)
+        // 5 days * 5 active prayers (Sunrise OFF) = 25 alarms
+        assertEquals(25, plan.size)
+        assertEquals(5, AdhanPlanBuilder.DEFAULT_HORIZON_DAYS)
+        assertEquals(100, AdhanPlanBuilder.MAX_TOTAL_ALARMS)
         assertTrue(plan.size <= AdhanPlanBuilder.MAX_TOTAL_ALARMS)
         assertTrue(plan.all { it.triggerAtMillis > now.toEpochMilli() })
 
@@ -83,6 +85,32 @@ class AdhanPlanBuilderTest {
     }
 
     @Test
+    fun `pre-adhan emits both reminder and full adhan and sunrise emits PRAYER_REMINDER`() {
+        val now = LocalDate.of(2026, 5, 1).atStartOfDay(zone).toInstant()
+        val settings = baseSettings(
+            modes = mapOf(
+                PrayerType.FAJR to PrayerAlertMode.FULL_ADHAN,
+                PrayerType.SUNRISE to PrayerAlertMode.FULL_ADHAN,
+                PrayerType.DHUHR to PrayerAlertMode.OFF,
+                PrayerType.ASR to PrayerAlertMode.OFF,
+                PrayerType.MAGHRIB to PrayerAlertMode.OFF,
+                PrayerType.ISHA to PrayerAlertMode.OFF
+            )
+        ).copy(prayerOffsetsBefore = mapOf(PrayerType.FAJR to 10))
+        val plan = builder.buildPlan(settings, now, zone, horizonDays = 1)
+
+        val fajrItems = plan.filter { it.prayerType == PrayerType.FAJR }
+        assertEquals(2, fajrItems.size)
+        assertEquals(AlarmKind.PRAYER_REMINDER, fajrItems[0].kind)
+        assertEquals(AlarmKind.PRAYER_FULL_ADHAN, fajrItems[1].kind)
+        assertEquals(10 * 60_000L, fajrItems[1].triggerAtMillis - fajrItems[0].triggerAtMillis)
+
+        val sunriseItems = plan.filter { it.prayerType == PrayerType.SUNRISE }
+        assertEquals(1, sunriseItems.size)
+        assertEquals(AlarmKind.PRAYER_REMINDER, sunriseItems[0].kind)
+    }
+
+    @Test
     fun `daily and one-time custom reminders schedule accurately`() {
         val now = LocalDate.of(2026, 5, 1).atTime(10, 0).atZone(zone).toInstant()
         val reminders = listOf(
@@ -95,7 +123,9 @@ class AdhanPlanBuilderTest {
 
         // Daily morning reminder already passed today -> 4 upcoming days; one-time 20:30 today -> 1 alarm; disabled -> 0
         assertEquals(4, plan.count { it.reminderId == 1 })
+        assertTrue(plan.filter { it.reminderId == 1 }.all { it.repeatDaily })
         assertEquals(1, plan.count { it.reminderId == 2 })
+        assertTrue(plan.filter { it.reminderId == 2 }.all { !it.repeatDaily })
         assertEquals(0, plan.count { it.reminderId == 3 })
     }
 }

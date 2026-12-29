@@ -31,6 +31,7 @@ const KEYS = {
   HADITH_FONT_SIZE: 'awrad_hadith_font_size',
   HADITH_SHOW_ISNAD: 'awrad_hadith_show_isnad',
   AYAH_HINT_SHOWN: 'hint_ayah_long_press_shown',
+  ONBOARDING_COMPLETED: 'awrad_onboarding_completed_v1',
 } as const;
 
 function emitWindowEvent(name: string): void {
@@ -148,6 +149,22 @@ export const storageService = {
 
   saveTasbeehVib(enabled: boolean): void {
     localStorage.setItem(KEYS.TASBEEH_VIB, String(enabled));
+  },
+
+  isOnboardingCompleted(): boolean {
+    try {
+      return localStorage.getItem(KEYS.ONBOARDING_COMPLETED) === 'true';
+    } catch {
+      return false;
+    }
+  },
+
+  setOnboardingCompleted(completed: boolean): void {
+    try {
+      localStorage.setItem(KEYS.ONBOARDING_COMPLETED, completed ? 'true' : 'false');
+    } catch {
+      // ignore storage quota errors
+    }
   },
 };
 

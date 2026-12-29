@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -15,10 +16,12 @@ import io.github.ahmedfrdk.awrad.R
 import io.github.ahmedfrdk.awrad.core.data.db.CustomReminderDao
 import io.github.ahmedfrdk.awrad.core.data.prefs.UserPreferencesDataStore
 import io.github.ahmedfrdk.awrad.domain.prayer.AlarmKind
+import io.github.ahmedfrdk.awrad.feature.prayer.FullScreenAlarmActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -60,6 +63,28 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         val reminderId = intent.getIntExtra(AdhanAlarmScheduler.EXTRA_REMINDER_ID, -1)
         val payload = intent.getStringExtra(AdhanAlarmScheduler.EXTRA_PAYLOAD).orEmpty()
         val isSilent = intent.getBooleanExtra(AdhanAlarmScheduler.EXTRA_SILENT, false)
+        val hasRepeatDailyExtra = intent.hasExtra(AdhanAlarmScheduler.EXTRA_REPEAT_DAILY)
+        val repeatDailyExtra = intent.getBooleanExtra(AdhanAlarmScheduler.EXTRA_REPEAT_DAILY, true)
+
+        // Start AdhanPlaybackService immediately from onReceive without waiting on DataStore/Room I/O.
+        if (kind == AlarmKind.PRAYER_FULL_ADHAN || kind == AlarmKind.TEST_ADHAN) {
+            NotificationChannels.ensureAll(context)
+            val shouldStartAdhan = kind == AlarmKind.TEST_ADHAN || directBootStore.getLastKnownEnabled()
+            if (shouldStartAdhan) {
+                val selectedAdhanKey = directBootStore.getSelectedAdhanKey()
+                startAdhanServiceOrFallback(
+                    context = context,
+                    kind = kind,
+                    title = title,
+                    body = body,
+                    payload = payload,
+                    selectedAdhanKey = selectedAdhanKey
+                )
+            }
+            if (kind == AlarmKind.TEST_ADHAN) {
+                return
+            }
+        }
 
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = powerManager.newWakeLock(
@@ -73,48 +98,32 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 NotificationChannels.ensureAll(context)
-                val userManager = context.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+                val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
                 val isUnlocked = userManager.isUserUnlocked
-                val enabled = if (isUnlocked) {
+                val enabled = if (isUnlocked && !directBootStore.isWebManaged()) {
                     runCatching { prefsDataStore.current().notificationsEnabled }
                         .getOrElse { directBootStore.getLastKnownEnabled() }
                 } else {
                     directBootStore.getLastKnownEnabled()
                 }
 
-                // Test alarm bypasses master gate so user can always test diagnostics
-                if (kind == AlarmKind.TEST_ADHAN || enabled) {
-                    val selectedAdhanKey = if (isUnlocked) {
-                        runCatching { prefsDataStore.current().selectedAdhanKey }
-                            .getOrElse { directBootStore.getSelectedAdhanKey() }
-                    } else {
-                        directBootStore.getSelectedAdhanKey()
-                    }
+                if (enabled) {
                     when (kind) {
                         AlarmKind.PRAYER_FULL_ADHAN,
                         AlarmKind.TEST_ADHAN -> {
-                            val serviceIntent = Intent(context, AdhanPlaybackService::class.java).apply {
-                                action = AdhanPlaybackService.ACTION_START_ADHAN
-                                putExtra(AdhanPlaybackService.EXTRA_TITLE, title)
-                                putExtra(AdhanPlaybackService.EXTRA_BODY, body)
-                                putExtra(AdhanPlaybackService.EXTRA_IS_TEST, kind == AlarmKind.TEST_ADHAN)
-                                putExtra(AdhanPlaybackService.EXTRA_ADHAN_KEY, selectedAdhanKey)
-                            }
-                            try {
-                                ContextCompat.startForegroundService(context, serviceIntent)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Foreground service start blocked; posting fallback alarm notification", e)
-                                postSimpleNotification(
-                                    context = context,
-                                    channelId = NotificationChannels.ADHAN_ALARM,
-                                    notificationId = 10_500 + (title.hashCode() and 0x03FF),
-                                    title = if (kind == AlarmKind.TEST_ADHAN) title else "أذان $title",
-                                    body = body,
-                                    payload = payload,
-                                    silent = false,
-                                    isAlarmFallback = true
-                                )
-                            }
+                            // Already started synchronously in onReceive for immediate playback.
+                        }
+
+                        AlarmKind.PRAYER_REMINDER -> {
+                            postSimpleNotification(
+                                context = context,
+                                channelId = NotificationChannels.PRAYER_REMINDER,
+                                notificationId = 11_000 + (title.hashCode() and 0x0FFF),
+                                title = title,
+                                body = body,
+                                payload = payload,
+                                silent = false
+                            )
                         }
 
                         AlarmKind.PRAYER_SILENT -> {
@@ -130,27 +139,49 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                         }
 
                         AlarmKind.CUSTOM_REMINDER -> {
-                            val targetChannel = if (isSilent) {
-                                NotificationChannels.CUSTOM_REMINDERS_SILENT
+                            val isSmartWirdCompleted =
+                                payload == "ورد القرآن" &&
+                                    directBootStore.getWirdCompletedDateIso() == LocalDate.now().toString()
+
+                            if (!isSmartWirdCompleted) {
+                                val targetChannel = if (isSilent) {
+                                    NotificationChannels.CUSTOM_REMINDERS_SILENT
+                                } else {
+                                    NotificationChannels.CUSTOM_REMINDERS
+                                }
+                                postSimpleNotification(
+                                    context = context,
+                                    channelId = targetChannel,
+                                    notificationId = 20_000 + reminderId.coerceAtLeast(0),
+                                    title = title,
+                                    body = body,
+                                    payload = payload,
+                                    allowSnooze = true,
+                                    reminderId = reminderId.coerceAtLeast(0),
+                                    silent = isSilent
+                                )
                             } else {
-                                NotificationChannels.CUSTOM_REMINDERS
+                                Log.d(TAG, "Skipping smart Wird reminder; today's goal is already met")
                             }
-                            postSimpleNotification(
-                                context = context,
-                                channelId = targetChannel,
-                                notificationId = 20_000 + reminderId.coerceAtLeast(0),
-                                title = title,
-                                body = body,
-                                payload = payload,
-                                allowSnooze = true,
-                                reminderId = reminderId.coerceAtLeast(0),
-                                silent = isSilent
-                            )
-                            if (isUnlocked && reminderId >= 0 && !directBootStore.isWebManaged()) {
-                                runCatching {
-                                    val reminder = reminderDao.getAll().firstOrNull { it.id == reminderId }
-                                    if (reminder != null && !reminder.repeatDaily) {
-                                        reminderDao.setEnabled(reminderId, false)
+
+                            if (reminderId >= 0 && reminderId != TEST_REMINDER_ID) {
+                                if (directBootStore.isWebManaged()) {
+                                    val repeatDaily = if (hasRepeatDailyExtra) {
+                                        repeatDailyExtra
+                                    } else {
+                                        directBootStore.loadWebReminders()
+                                            .firstOrNull { it.id == reminderId }
+                                            ?.repeatDaily ?: true
+                                    }
+                                    if (!repeatDaily) {
+                                        directBootStore.disableWebReminder(reminderId)
+                                    }
+                                } else if (isUnlocked) {
+                                    runCatching {
+                                        val reminder = reminderDao.getAll().firstOrNull { it.id == reminderId }
+                                        if (reminder != null && !reminder.repeatDaily) {
+                                            reminderDao.setEnabled(reminderId, false)
+                                        }
                                     }
                                 }
                             }
@@ -158,18 +189,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                     }
                 }
 
-                // Replenish the 14-day rolling window after every real alarm
+                // Defer rolling-window replenishment to WorkManager so BroadcastReceiver finishes quickly.
                 if (kind != AlarmKind.TEST_ADHAN) {
-                    runCatching {
-                        if (isUnlocked) {
-                            scheduler.rescheduleRollingWindow()
-                            scheduler.ensurePeriodicRefreshWork()
-                        } else {
-                            scheduler.rescheduleFromDirectBoot()
-                        }
-                    }.onFailure { e ->
-                        Log.e(TAG, "Failed to replenish rolling window after alarm", e)
-                    }
+                    scheduler.enqueueOneTimeRefresh()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling fired alarm", e)
@@ -177,6 +199,40 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 if (wakeLock.isHeld) wakeLock.release()
                 pendingResult.finish()
             }
+        }
+    }
+
+    private fun startAdhanServiceOrFallback(
+        context: Context,
+        kind: AlarmKind,
+        title: String,
+        body: String,
+        payload: String,
+        selectedAdhanKey: String
+    ) {
+        val isTest = kind == AlarmKind.TEST_ADHAN
+        val serviceIntent = Intent(context, AdhanPlaybackService::class.java).apply {
+            action = AdhanPlaybackService.ACTION_START_ADHAN
+            putExtra(AdhanPlaybackService.EXTRA_TITLE, title)
+            putExtra(AdhanPlaybackService.EXTRA_BODY, body)
+            putExtra(AdhanPlaybackService.EXTRA_IS_TEST, isTest)
+            putExtra(AdhanPlaybackService.EXTRA_ADHAN_KEY, selectedAdhanKey)
+        }
+        try {
+            ContextCompat.startForegroundService(context, serviceIntent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Foreground service start blocked; posting audible fallback alarm notification", e)
+            postSimpleNotification(
+                context = context,
+                channelId = NotificationChannels.ADHAN_ALARM_FALLBACK,
+                notificationId = 10_500 + (title.hashCode() and 0x03FF),
+                title = if (isTest) title else "أذان $title",
+                body = body,
+                payload = payload,
+                silent = false,
+                isAlarmFallback = true,
+                isTestAlarm = isTest
+            )
         }
     }
 
@@ -190,11 +246,20 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         allowSnooze: Boolean = false,
         reminderId: Int = -1,
         silent: Boolean = false,
-        isAlarmFallback: Boolean = false
+        isAlarmFallback: Boolean = false,
+        isTestAlarm: Boolean = false
     ) {
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_PAYLOAD, payload)
+        val openIntent = if (isAlarmFallback) {
+            Intent(context, FullScreenAlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(FullScreenAlarmActivity.EXTRA_PRAYER_NAME, title)
+                putExtra(FullScreenAlarmActivity.EXTRA_IS_TEST, isTestAlarm)
+            }
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_PAYLOAD, payload)
+            }
         }
         val pi = PendingIntent.getActivity(
             context,
@@ -226,7 +291,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             .setCategory(category)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
-        if (!silent) {
+        if (isAlarmFallback) {
+            builder.setFullScreenIntent(pi, true)
+        } else if (!silent) {
             builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         }
 
@@ -255,6 +322,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "AdhanAlarmReceiver"
+        private const val TEST_REMINDER_ID = 9999
         const val ACTION_ALARM_FIRED = "io.github.ahmedfrdk.awrad.ACTION_ALARM_FIRED"
         const val ACTION_SNOOZE_REMINDER = "io.github.ahmedfrdk.awrad.ACTION_SNOOZE_REMINDER"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"

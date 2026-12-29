@@ -17,8 +17,12 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import io.github.ahmedfrdk.awrad.MainActivity
 import io.github.ahmedfrdk.awrad.R
 import io.github.ahmedfrdk.awrad.feature.prayer.FullScreenAlarmActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class AdhanPlaybackService : Service() {
 
@@ -26,6 +30,7 @@ class AdhanPlaybackService : Service() {
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var stopNotified = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,6 +41,7 @@ class AdhanPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_ADHAN -> {
+                stopNotified = false
                 val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "الصلاة" }
                 val body = intent.getStringExtra(EXTRA_BODY).orEmpty().ifBlank { "حان الآن موعد الصلاة" }
                 val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
@@ -56,23 +62,29 @@ class AdhanPlaybackService : Service() {
                         startForeground(NOTIFICATION_ID, notification)
                     }
                 }.onFailure { e ->
-                    Log.e(TAG, "startForeground failed; posting alarm notification directly", e)
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(NOTIFICATION_ID, notification)
+                    Log.e(TAG, "startForeground failed; posting audible fallback alarm notification", e)
+                    postAudibleFallbackNotification(title, body, isTest)
                 }.isSuccess
                 if (!startedForeground) {
+                    notifyAdhanStopped()
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
                 if (isInPhoneCall()) {
-                    // Respect active phone call: show alarm notification without blasting audio
-                    Log.i(TAG, "Active call detected; suppressing Adhan audio.")
-                } else {
-                    acquirePlaybackWakeLock()
-                    requestAlarmAudioFocus()
-                    startAdhanAudio(adhanKey)
+                    // Respect active phone call: post a normal non-ongoing quiet notification and exit immediately
+                    Log.i(TAG, "Active call detected; suppressing Adhan audio and stopping foreground service.")
+                    postPhoneCallQuietNotification(title, body, isTest)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    notifyAdhanStopped()
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
+
+                _isPlaying.value = true
+                acquirePlaybackWakeLock()
+                requestAlarmAudioFocus()
+                startAdhanAudio(adhanKey)
             }
         }
         return START_NOT_STICKY
@@ -83,6 +95,61 @@ class AdhanPlaybackService : Service() {
         return am.mode == AudioManager.MODE_IN_CALL ||
             am.mode == AudioManager.MODE_IN_COMMUNICATION ||
             am.mode == AudioManager.MODE_RINGTONE
+    }
+
+    private fun postPhoneCallQuietNotification(title: String, body: String, isTest: Boolean) {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            PHONE_CALL_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val quiet = NotificationCompat.Builder(this, NotificationChannels.PRAYER_SILENT)
+            .setSmallIcon(R.drawable.ic_notification_mosque)
+            .setContentTitle(if (isTest) title else "أذان $title")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setContentIntent(pi)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(PHONE_CALL_NOTIFICATION_ID, quiet)
+    }
+
+    private fun postAudibleFallbackNotification(title: String, body: String, isTest: Boolean) {
+        val fullScreenIntent = Intent(this, FullScreenAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(FullScreenAlarmActivity.EXTRA_PRAYER_NAME, title)
+            putExtra(FullScreenAlarmActivity.EXTRA_IS_TEST, isTest)
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            FALLBACK_NOTIFICATION_ID,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val fallback = NotificationCompat.Builder(this, NotificationChannels.ADHAN_ALARM_FALLBACK)
+            .setSmallIcon(R.drawable.ic_notification_mosque)
+            .setContentTitle(if (isTest) title else "أذان $title")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setContentIntent(pi)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(FALLBACK_NOTIFICATION_ID, fallback)
     }
 
     private fun acquirePlaybackWakeLock() {
@@ -238,6 +305,7 @@ class AdhanPlaybackService : Service() {
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(fullScreenPi)
@@ -264,10 +332,20 @@ class AdhanPlaybackService : Service() {
         }
     }
 
+    private fun notifyAdhanStopped() {
+        if (stopNotified) return
+        stopNotified = true
+        _isPlaying.value = false
+        runCatching {
+            sendBroadcast(Intent(ACTION_ADHAN_STOPPED).setPackage(packageName))
+        }
+    }
+
     private fun stopPlaybackAndSelf() {
         releasePlayer()
         abandonAlarmAudioFocus()
         releaseWakeLock()
+        notifyAdhanStopped()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -276,19 +354,27 @@ class AdhanPlaybackService : Service() {
         releasePlayer()
         abandonAlarmAudioFocus()
         releaseWakeLock()
+        notifyAdhanStopped()
         super.onDestroy()
     }
 
     companion object {
         private const val TAG = "AdhanPlaybackService"
         private const val NOTIFICATION_ID = 4100
+        private const val PHONE_CALL_NOTIFICATION_ID = 4102
+        private const val FALLBACK_NOTIFICATION_ID = 4103
         private const val MAX_PLAYBACK_WAKELOCK_MS = 5 * 60 * 1000L
         private val VALID_ADHAN_KEY = Regex("^adhan_[1-5]$")
+
         const val ACTION_START_ADHAN = "io.github.ahmedfrdk.awrad.ACTION_START_ADHAN"
         const val ACTION_STOP_ADHAN = "io.github.ahmedfrdk.awrad.ACTION_STOP_ADHAN"
+        const val ACTION_ADHAN_STOPPED = "io.github.ahmedfrdk.awrad.ACTION_ADHAN_STOPPED"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_BODY = "extra_body"
         const val EXTRA_IS_TEST = "extra_is_test"
         const val EXTRA_ADHAN_KEY = "extra_adhan_key"
+
+        private val _isPlaying = MutableStateFlow(false)
+        val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
     }
 }

@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AudioPlayerWidget } from './components/AudioPlayerWidget';
 import { DesktopTopBar, MobileBottomNav } from './components/NavChrome';
+import { AppOnboardingTour } from './components/onboarding/AppOnboardingTour';
 import { SettingsProvider, useSettings } from './context/SettingsContext';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { HomeScreen } from './screens/HomeScreen';
@@ -64,6 +65,7 @@ import {
 } from './services/nativeBridge';
 import {
   buildPrayerAlertItem,
+  getLocalDateKey,
   getPrayerAlertBody,
   isValidPrayerKey,
   resolvePayloadTarget,
@@ -100,9 +102,13 @@ const AppShell: React.FC = () => {
   const [focusModeActive, setFocusModeActive] = useState(false);
   const [readerChromeVisible, setReaderChromeVisible] = useState(true);
   const [readerHifzActive, setReaderHifzActive] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(
+    () => !storageService.isOnboardingCompleted()
+  );
   const { notificationsEnabled, tajweedEnabled } = useSettings();
   const { showToast } = useToast();
   const triggeredKeysRef = useRef<Set<string>>(new Set());
+  const lastSyncKeyRef = useRef<string>('');
 
   const currentRoute = stack[stack.length - 1];
 
@@ -196,6 +202,13 @@ const AppShell: React.FC = () => {
     window.addEventListener('awrad:image-save-result', onImageSaveResult);
     return () => window.removeEventListener('awrad:image-save-result', onImageSaveResult);
   }, [showToast]);
+
+  // Allow users to replay the welcome & guided tour anytime from Settings
+  useEffect(() => {
+    const onStartOnboarding = () => setOnboardingOpen(true);
+    window.addEventListener('awrad:start-onboarding', onStartOnboarding);
+    return () => window.removeEventListener('awrad:start-onboarding', onStartOnboarding);
+  }, []);
 
   const consumeAzkarInitialCategory = useCallback(() => {
     setStack((prev) =>
@@ -338,9 +351,9 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('awrad:audio-toast', onAudioToast);
   }, [showToast]);
 
-  // Synchronize prayer schedule, settings, hijri offset, adhan sound, and alerts to Android native alarms
+  // Synchronize prayer schedule, settings, hijri offset, adhan sound, smart Wird state, and alerts to Android native alarms
   useEffect(() => {
-    const syncNow = () => {
+    const syncNow = (force = false) => {
       if (!isAndroidNative()) return;
       const savedLoc = storageService.getLocation() ?? {
         lat: 21.4225,
@@ -349,31 +362,39 @@ const AppShell: React.FC = () => {
         country: 'Saudi Arabia',
         isoCode: 'SA',
       };
+      const todayKey = getLocalDateKey(new Date());
       const payload = buildNativeSyncPayload({
         notificationsEnabled,
         location: savedLoc,
         settings: storageService.getPrayerSettings(),
         hijriOffsetDays: storageService.getHijriOffset(),
         selectedAdhanSound: storageService.getSelectedAdhanSound(),
+        wirdCompletedDateIso: wirdService.isTodayGoalMet() ? todayKey : null,
         alerts: storageService.loadAlerts(),
       });
-      pushPrayerStateToNative(payload);
+      const dedupeKey = `${todayKey}|${JSON.stringify(payload)}`;
+      if (!force && dedupeKey === lastSyncKeyRef.current) return;
+      if (pushPrayerStateToNative(payload)) {
+        lastSyncKeyRef.current = dedupeKey;
+      }
     };
+    const onSyncNeeded = () => syncNow(false);
+    const onPermissionsChanged = () => syncNow(true);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden' || document.visibilityState === 'visible') {
-        syncNow();
+        syncNow(false);
       }
     };
 
-    syncNow();
-    window.addEventListener('awrad:prayer-sync-needed', syncNow);
-    window.addEventListener('awrad:permissions-changed', syncNow);
-    window.addEventListener('pagehide', syncNow);
+    syncNow(false);
+    window.addEventListener('awrad:prayer-sync-needed', onSyncNeeded);
+    window.addEventListener('awrad:permissions-changed', onPermissionsChanged);
+    window.addEventListener('pagehide', onSyncNeeded);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.removeEventListener('awrad:prayer-sync-needed', syncNow);
-      window.removeEventListener('awrad:permissions-changed', syncNow);
-      window.removeEventListener('pagehide', syncNow);
+      window.removeEventListener('awrad:prayer-sync-needed', onSyncNeeded);
+      window.removeEventListener('awrad:permissions-changed', onPermissionsChanged);
+      window.removeEventListener('pagehide', onSyncNeeded);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [notificationsEnabled]);
@@ -499,6 +520,12 @@ const AppShell: React.FC = () => {
         isHifzActive={readerHifzActive}
       />
       <MobileBottomNav currentRoute={currentRoute} onNavigate={navigate} hidden={hideChrome} />
+      <AppOnboardingTour
+        open={onboardingOpen && currentRoute.name !== 'alarm'}
+        onClose={() => setOnboardingOpen(false)}
+        onNavigate={navigate}
+        onToast={showToast}
+      />
     </div>
   );
 };

@@ -1,8 +1,12 @@
 package io.github.ahmedfrdk.awrad.feature.prayer
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import io.github.ahmedfrdk.awrad.core.alarm.AdhanPlaybackService
 import io.github.ahmedfrdk.awrad.domain.prayer.HijriDateFormatter
 import io.github.ahmedfrdk.awrad.domain.prayer.ThemeMode
@@ -47,6 +52,16 @@ import java.time.Instant
 import java.time.ZoneId
 
 class FullScreenAlarmActivity : ComponentActivity() {
+
+    private var stopReceiverRegistered = false
+
+    private val adhanStoppedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AdhanPlaybackService.ACTION_ADHAN_STOPPED) {
+                finishAndRemoveTask()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +78,15 @@ class FullScreenAlarmActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val filter = IntentFilter(AdhanPlaybackService.ACTION_ADHAN_STOPPED)
+        ContextCompat.registerReceiver(
+            this,
+            adhanStoppedReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        stopReceiverRegistered = true
+
         val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME).orEmpty().ifBlank { "الصلاة" }
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
 
@@ -71,13 +95,35 @@ class FullScreenAlarmActivity : ComponentActivity() {
                 FullScreenAlarmContent(
                     prayerName = prayerName,
                     isTest = isTest,
-                    onStop = {
-                        stopService(Intent(this, AdhanPlaybackService::class.java))
-                        finishAndRemoveTask()
-                    }
+                    onStop = { stopAdhanAndClose() }
                 )
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            stopAdhanAndClose()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun stopAdhanAndClose() {
+        val stopIntent = Intent(this, AdhanPlaybackService::class.java).apply {
+            action = AdhanPlaybackService.ACTION_STOP_ADHAN
+        }
+        runCatching { startService(stopIntent) }
+            .onFailure { runCatching { stopService(Intent(this, AdhanPlaybackService::class.java)) } }
+        finishAndRemoveTask()
+    }
+
+    override fun onDestroy() {
+        if (stopReceiverRegistered) {
+            stopReceiverRegistered = false
+            runCatching { unregisterReceiver(adhanStoppedReceiver) }
+        }
+        super.onDestroy()
     }
 
     companion object {

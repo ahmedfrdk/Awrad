@@ -117,6 +117,7 @@ export interface NativePrayerSyncPayload {
   offsets: PrayerSettings['offsets'];
   hijriOffsetDays: number;
   selectedAdhanSound: string;
+  wirdCompletedDateIso?: string | null;
   alerts: NativeSyncAlertPayload[];
 }
 
@@ -126,6 +127,7 @@ export function buildNativeSyncPayload(params: {
   settings: PrayerSettings;
   hijriOffsetDays: number;
   selectedAdhanSound: string;
+  wirdCompletedDateIso?: string | null;
   alerts: AlertItem[];
 }): NativePrayerSyncPayload {
   return {
@@ -144,6 +146,7 @@ export function buildNativeSyncPayload(params: {
     offsets: { ...params.settings.offsets },
     hijriOffsetDays: clampHijriOffset(params.hijriOffsetDays),
     selectedAdhanSound: params.selectedAdhanSound || 'adhan_1',
+    wirdCompletedDateIso: params.wirdCompletedDateIso ?? null,
     alerts: params.alerts.map((a) => {
       const normalizedDays = normalizeAlertDays(a.days);
       const offsetMinutes = a.isPrayerBased ? clampPreAdhanOffset(a.offsetMinutes ?? 0) : 0;

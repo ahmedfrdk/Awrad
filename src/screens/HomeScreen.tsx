@@ -126,10 +126,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
     isKhatmComplete,
   } = wirdState;
 
-  const location = useMemo<SavedLocation>(
-    () => (prayerService.getAllCities().length ? (loadSavedLocation() ?? DEFAULT_MAKKAH) : DEFAULT_MAKKAH),
+  const savedUserLocation = useMemo(
+    () => loadSavedLocation(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [prayerSyncTick]
+  );
+  const location = useMemo<SavedLocation>(
+    () => (prayerService.getAllCities().length ? (savedUserLocation ?? DEFAULT_MAKKAH) : DEFAULT_MAKKAH),
+    [savedUserLocation]
   );
 
   useEffect(() => {
@@ -333,6 +337,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
           </button>
           <button
             type="button"
+            data-tour="nav-settings"
             onClick={() => onNavigate({ name: 'settings' })}
             aria-label="الإعدادات"
             className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink)]/90 hover:text-[var(--ink)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer"
@@ -369,6 +374,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
               <div className="pt-2 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
                 <button
                   type="button"
+                  data-tour="home-wird"
                   onClick={handleOpenWird}
                   className="h-11 px-6 rounded-xl bg-[#FAF6EE]/25 hover:bg-[#FAF6EE]/38 text-white border border-[#FAF6EE]/55 backdrop-blur-[3px] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
                   style={{ textShadow: '0 1px 2px rgba(0, 0, 0, 0.35)' }}
@@ -390,6 +396,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
             {/* Next Prayer Highlight */}
             <button
               type="button"
+              data-tour="home-prayer"
               onClick={() => onNavigate({ name: 'alerts' })}
               className="text-right w-full md:w-auto self-start md:self-end rounded-xl bg-[#071D19]/28 backdrop-blur-[3px] border border-white/25 px-5 py-4 min-w-[230px] hover:bg-[#071D19]/42 transition-colors cursor-pointer"
               style={{ textShadow: '0 1px 3px rgba(0, 0, 0, 0.4)' }}
@@ -398,7 +405,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
                 <span>الصلاة القادمة</span>
                 <span className="inline-flex items-center gap-1 text-[#DCE6E2]/80">
                   <MapPin className="w-3 h-3" />
-                  {location.city}
+                  {savedUserLocation ? location.city : 'مكة المكرمة (افتراضي)'}
                 </span>
               </div>
               <div className="mt-1.5 flex items-baseline justify-between gap-4">

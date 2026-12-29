@@ -20,6 +20,7 @@ test('buildNativeSyncPayload normalizes weekdays, pre-adhan alarms, Sunrise, and
     },
     hijriOffsetDays: 5, // should clamp to 3
     selectedAdhanSound: 'adhan_3',
+    wirdCompletedDateIso: '2026-12-28',
     alerts: [
       {
         id: 'al_fajr',
@@ -88,6 +89,7 @@ test('buildNativeSyncPayload normalizes weekdays, pre-adhan alarms, Sunrise, and
 
   assert.equal(payload.hijriOffsetDays, 3);
   assert.equal(payload.selectedAdhanSound, 'adhan_3');
+  assert.equal(payload.wirdCompletedDateIso, '2026-12-28');
   assert.equal(payload.offsets.Fajr, 2);
 
   const [fajr, dhuhrPre, sunrise, once] = payload.alerts;

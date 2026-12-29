@@ -126,6 +126,7 @@ export const DesktopTopBar: React.FC<NavChromeProps> = ({
               <button
                 key={item.id}
                 type="button"
+                data-tour={`nav-${item.id}`}
                 onClick={() => onNavigate(item.route)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative h-full px-4 flex items-center text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -161,6 +162,7 @@ export const DesktopTopBar: React.FC<NavChromeProps> = ({
           </button>
           <button
             type="button"
+            data-tour="nav-settings"
             onClick={() => onNavigate({ name: 'settings' })}
             aria-label="الإعدادات"
             title="الإعدادات"
@@ -200,6 +202,7 @@ export const MobileBottomNav: React.FC<NavChromeProps> = ({
             <button
               key={item.id}
               type="button"
+              data-tour={`nav-${item.id}`}
               onClick={() => onNavigate(item.route)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors cursor-pointer ${
