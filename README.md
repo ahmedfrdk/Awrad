@@ -1,16 +1,21 @@
-# islamic_app
+# أوراد - Awrad
 
-A new Flutter project.
+تطبيق ويب إسلامي شامل مبني بـ **React + Vite + TypeScript + Tailwind CSS**، يوفر تجربة قراءة وتدبر متكاملة باللغة العربية وباتجاه من اليمين إلى اليسار (RTL).
 
-## Getting Started
+## المميزات
 
-This project is a starting point for a Flutter application.
+- **القرآن الكريم**: تصفح 114 سورة و604 صفحة بالرسم العثماني مع البحث، اختيار الخلفية وحجم الخط، تظليل الكلمات وإضافة الملاحظات، عرض التفسير، وتشغيل/تنزيل التلاوات للاستماع دون اتصال.
+- **الورد اليومي**: حفظ آخر صفحة تم التوقف عندها ومتابعة القراءة بسهولة.
+- **المكتبة الحديثية**: تصفح وتحميل كتب الحديث التسعة والبحث فيها وحفظ الأحاديث المفضلة محلياً.
+- **الأذكار والأدعية**: أذكار الصباح والمساء وبعد الصلاة والنوم والاستيقاظ ودخول المسجد والمنزل وأدعية السفر والكرب والاستخارة، مع إمكانية إضافة أذكار مخصصة.
+- **المسبحة الإلكترونية**: عداد تسبيح دائم مع خيار الاهتزاز وإعادة التصفير.
+- **مواقيت الصلاة والتنبيهات**: حساب مواقيت الصلاة حسب الموقع الجغرافي أو البحث ضمن مدن العالم، تعديل التاريخ الهجري، اختيار صوت الأذان، وإدارة التنبيهات اليومية والمنبهات داخل التطبيق.
 
-A few resources to get you started if this is your first Flutter project:
+## التشغيل المحلي
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+```bash
+npm install
+npm run dev
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+يعمل التطبيق على المنفذ `3000`.
